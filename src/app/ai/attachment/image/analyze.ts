@@ -57,11 +57,14 @@ export async function analyzeAttachedImages(
     }
   }
 
-  return askModel(
+  const findings = await askModel(
     runtime,
     { text: instructions, images: content, maxOutputTokens: MAX_IMAGE_ANALYSIS_TOKENS },
     { generate: dependencies.inspect, askAgent: dependencies.askAgent }
   )
+  // Sent on, the message would tell the Design model it was shown images it learned nothing of.
+  if (!findings.trim()) throw new Error('The Vision model described none of the attached images.')
+  return findings
 }
 
 export function designMessageWithImageFindings(

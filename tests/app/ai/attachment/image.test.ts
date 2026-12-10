@@ -116,6 +116,29 @@ describe('image attachment analysis', () => {
     expect(request.messages[0]?.content[2]?.data).toEqual(secondImage.data)
   })
 
+  test('sends no message when Vision describes nothing, as when thinking used its output', async () => {
+    const graph = new SceneGraph()
+    const store = asDouble<EditorStore>({
+      graph,
+      state: { currentPageId: graph.getPages()[0].id, selectedIds: new Set() }
+    })
+    const dependencies: ImageAnalysisDependencies = {
+      createRuntime: async () =>
+        asDouble<AIModelRuntime>({
+          kind: 'direct',
+          model: asDouble<LanguageModel>({}),
+          role: {
+            connection: { providerID: 'anthropic' },
+            profile: { maxOutputTokens: 8000, thinkingLevel: 'default' }
+          }
+        }),
+      inspect: asDouble(async () => ({ text: '  ' }))
+    }
+    await expect(
+      analyzeAttachedImages(store, 'Copy this page', [image], dependencies)
+    ).rejects.toThrow('The Vision model described none of the attached images.')
+  })
+
   describe('when a coding agent holds Vision', () => {
     const agentRuntime = (kind: 'acp' | 'harness') => ({
       createRuntime: async () =>

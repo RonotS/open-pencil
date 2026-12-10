@@ -70,11 +70,40 @@ describe('isolated visual inspection', () => {
       providerOptions?: unknown
       messages: Array<{ content: Array<{ type: string; data?: Uint8Array }> }>
     }
-    expect(request.maxOutputTokens).toBe(1200)
+    // Its thinking counts against the limit, so it keeps the profile's.
+    expect(request.maxOutputTokens).toBe(8000)
     expect(request.providerOptions).toEqual({ openrouter: { reasoning: { effort: 'low' } } })
     expect(request.messages[0]?.content[1]?.type).toBe('file')
     expect(request.messages[0]?.content[1]?.data).toEqual(new Uint8Array([1, 2, 3]))
     expect(result).not.toHaveProperty('base64')
+  })
+
+  test('reports a Vision model that answered with nothing as an error, not as findings', async () => {
+    const graph = new SceneGraph()
+    const page = graph.getPages()[0]
+    const frame = graph.createNode('FRAME', page.id, { width: 640, height: 400 })
+    const store = asDouble<EditorStore>({
+      graph,
+      state: { currentPageId: page.id, selectedIds: new Set([frame.id]) },
+      renderExportImage: async () => new Uint8Array([1, 2, 3])
+    })
+    const result = await inspectRenderedDesign(
+      store,
+      {},
+      {
+        createRuntime: async () =>
+          asDouble<AIModelRuntime>({
+            kind: 'direct',
+            model: asDouble<LanguageModel>({}),
+            role: {
+              connection: { providerID: 'anthropic' },
+              profile: { maxOutputTokens: 8000, thinkingLevel: 'default' }
+            }
+          }),
+        inspect: asDouble(async () => ({ text: '' }))
+      }
+    )
+    expect(result).toEqual({ error: 'The Vision model returned no findings.' })
   })
 
   describe('when a coding agent holds Vision', () => {

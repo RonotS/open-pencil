@@ -62,6 +62,7 @@ export async function inspectRenderedDesign(
     },
     { generate: dependencies.inspect, askAgent: dependencies.askAgent }
   )
+  if (!analysis.trim()) return { error: 'The Vision model returned no findings.' }
 
   return {
     analysis,

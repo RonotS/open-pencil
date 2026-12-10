@@ -8,13 +8,15 @@ import { asDouble } from '@open-pencil/test-support/doubles'
 import { TITLE_ANSWER } from '@/app/ai/chat/history/title'
 import { askModel, type ModelAskDependencies } from '@/app/ai/models/ask'
 import type { AIModelRuntime } from '@/app/ai/models/runtime'
+import type { ThinkingLevel } from '@/app/ai/models/types'
 
 type GenerateOptions = Parameters<typeof generateText>[0]
 
 /** An API model that answers with `result`, on a profile that thinks hard by default. */
 function apiModel(
   result: { text?: string; output?: unknown },
-  minReasoningEffort?: ReasoningEffort
+  minReasoningEffort?: ReasoningEffort,
+  thinkingLevel: ThinkingLevel = 'high'
 ) {
   const calls: GenerateOptions[] = []
   const runtime = asDouble<AIModelRuntime>({
@@ -23,7 +25,7 @@ function apiModel(
     minReasoningEffort,
     role: {
       connection: { providerID: 'anthropic' },
-      profile: { maxOutputTokens: 8000, thinkingLevel: 'high' }
+      profile: { maxOutputTokens: 8000, thinkingLevel }
     }
   })
   const dependencies: ModelAskDependencies = {
@@ -76,6 +78,20 @@ describe('asking a role’s model', () => {
     )
     expect(api.calls[0]?.reasoning).toBe('low')
     expect(api.calls[0]?.maxOutputTokens).toBe(8000)
+  })
+
+  test('leaves a model that thinks the profile’s limit, which its thinking counts against', async () => {
+    for (const level of ['high', 'default'] as const) {
+      const api = apiModel({ text: 'A red square.' }, undefined, level)
+      await askModel(api.runtime, { text: 'Describe it', maxOutputTokens: 1200 }, api.dependencies)
+      expect(api.calls[0]?.maxOutputTokens).toBe(8000)
+    }
+  })
+
+  test('holds a model whose profile does not think to the answer’s limit', async () => {
+    const api = apiModel({ text: 'A red square.' }, undefined, 'off')
+    await askModel(api.runtime, { text: 'Describe it', maxOutputTokens: 1200 }, api.dependencies)
+    expect(api.calls[0]?.maxOutputTokens).toBe(1200)
   })
 
   test('turns an agent’s text into the shape asked for', async () => {

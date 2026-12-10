@@ -10,7 +10,11 @@ import type { AIModelRuntime, DirectAIModelRuntime } from '@/app/ai/models/runti
 export interface ModelQuestion {
   text: string
   images?: ReadonlyArray<{ mediaType: string; data: Uint8Array }>
-  /** The most an API model may answer with; its profile's limit still applies. */
+  /**
+   * The most an API model that does not think may answer with; its profile's limit still
+   * applies. Providers count thinking against the same limit, so a model that thinks keeps its
+   * profile's limit, or its thinking could leave no room for the answer.
+   */
   maxOutputTokens?: number
   /**
    * `off` asks an API model not to think, for an answer of a few words. A model that always
@@ -53,10 +57,12 @@ export function answersQuestions(runtime: AIModelRuntime): boolean {
 /** The output limit and thinking an API model is asked with. */
 function callSettings(runtime: DirectAIModelRuntime, { maxOutputTokens, thinking }: ModelQuestion) {
   const { connection, profile } = runtime.role
-  const thinksAnyway = thinking === 'off' && runtime.minReasoningEffort !== undefined
+  // A profile left at the default may think too, as Claude Sonnet 5.5 always does.
+  const thinks =
+    (thinking ?? profile.thinkingLevel) !== 'off' || runtime.minReasoningEffort !== undefined
   return {
     maxOutputTokens:
-      maxOutputTokens === undefined || thinksAnyway
+      maxOutputTokens === undefined || thinks
         ? profile.maxOutputTokens
         : Math.min(profile.maxOutputTokens, maxOutputTokens),
     ...(thinking === 'off'
