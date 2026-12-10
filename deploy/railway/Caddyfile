@@ -1,0 +1,13 @@
+# Serves the built editor on the port Railway assigns. An address with no file of its own gets the
+# single-page app, as public/_redirects does on Cloudflare Pages.
+{
+	admin off
+	auto_https off
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+	try_files {path} /index.html
+	file_server
+}
