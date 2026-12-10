@@ -33,6 +33,11 @@ export function setWebSearchProvider(next: WebSearchProvider | null): void {
   provider = next
 }
 
+/** Whether `search_web` has somewhere to send searches. */
+export function hasWebSearchProvider(): boolean {
+  return provider !== null
+}
+
 export const webSearch = defineTool({
   name: 'search_web',
   description:

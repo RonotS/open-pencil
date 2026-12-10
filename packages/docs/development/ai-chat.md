@@ -65,6 +65,11 @@ An image a call returns, such as `export_image`'s, reaches the model as a file, 
 - The app loads CanvasKit's full build, which encodes WebP and JPEG, because a WebView cannot be relied on: WKWebView answers a canvas asked for WebP with PNG.
 - Chat Completions takes only text in a tool message, and the AI SDK sends a tool's image there as its Base64 text. On the connections that use it (MiniMax, Cloud, and an OpenAI-compatible endpoint set to Chat Completions), `providers/tool-images.ts` moves each image into a user message after the step's tool results, as opencode does. The same history always gives the same messages, so cached prefixes still match.
 
+## Anthropic's search and thinking
+
+- On the `anthropic` connection, the chat offers Anthropic's own web search (`web_search_20250305`, at most five searches a request) in place of `search_web` while no Exa key or Cloud plan serves that, under `search_web`'s switch (`search/anthropic.ts`). Anthropic runs the searches while Claude answers and bills them to the key; the transcript shows them as calls the provider ran.
+- Claude ties each thinking block to everything sent before it, and a request whose earlier messages, system prompt, or tools changed since can be refused, which leaves the chat unable to go on. On the `anthropic` connection, requests that already run adaptive thinking set `thinking.block_binding.prefix_mismatch_behavior` to `drop_block` (`models/reasoning/binding.ts`), so Anthropic drops those blocks and answers. `between_tools` and thinking turned off take no other field, so they go as before.
+
 ## A reply ends
 
 A run ends once, in one of three ways: finished (`onFinish`), failed (`handleError`), or stopped (the request's abort signal). The agent goes idle and its cursor leaves the canvas. A tool already running keeps going: its edit lands in its run, but cannot move the agent again.

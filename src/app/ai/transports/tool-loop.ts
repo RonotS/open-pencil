@@ -4,6 +4,7 @@ import type { ChatTransport, LanguageModel, ToolExecutionOptions, UIMessage } fr
 import { compact, toMerged } from 'es-toolkit'
 
 import type { AIProviderID, ReasoningEffort } from '@open-pencil/core/constants'
+import { hasWebSearchProvider } from '@open-pencil/core/tools'
 
 import type { ContextLimits } from '@/app/ai/chat/compaction/limits'
 import { messagesSinceCompaction } from '@/app/ai/chat/compaction/marker'
@@ -20,10 +21,16 @@ import { maxAgentSteps } from '@/app/ai/chat/preferences'
 import { systemPrompt } from '@/app/ai/chat/system-prompt'
 import type { RunRecorder, RunRecording } from '@/app/ai/chat/trace/recorder'
 import { promptCachingOptions } from '@/app/ai/models/caching'
+import { anthropicThinkingBinding } from '@/app/ai/models/reasoning/binding'
 import { reasoningCallSettings, type AIProviderOptions } from '@/app/ai/models/reasoning/settings'
 import type { ThinkingLevel } from '@/app/ai/models/types'
 import { createRunPreview } from '@/app/ai/preview/run'
 import { providerTakesWebPImages } from '@/app/ai/providers/tool-images'
+import {
+  ANTHROPIC_WEB_SEARCH,
+  anthropicWebSearchTools,
+  OPENPENCIL_WEB_SEARCH
+} from '@/app/ai/search/anthropic'
 import { skillCatalog } from '@/app/ai/skills/catalog'
 import { appSkillLibrary, type SkillLibrary } from '@/app/ai/skills/library'
 import { createSkillTools, SKILL_TOOL_NAMES } from '@/app/ai/skills/tools'
@@ -71,6 +78,7 @@ export type ToolLoopTransportOptions = {
 
 function callSettings(
   providerID: AIProviderID,
+  modelID: string,
   cacheOptions: AIProviderOptions | undefined,
   thinkingLevel: ThinkingLevel,
   minReasoningEffort: ReasoningEffort | undefined
@@ -80,10 +88,13 @@ function callSettings(
     thinkingLevel,
     minReasoningEffort
   )
+  // A chat sends its earlier thinking back, so Anthropic drops blocks it no longer accepts.
+  const binding =
+    providerID === 'anthropic' ? anthropicThinkingBinding(modelID, reasoning) : undefined
   // OpenRouter reads caching and reasoning from the same namespace, so merge them per key.
   const merged =
-    cacheOptions || providerOptions
-      ? toMerged(cacheOptions ?? {}, providerOptions ?? {})
+    cacheOptions || providerOptions || binding
+      ? toMerged(toMerged(cacheOptions ?? {}, providerOptions ?? {}), binding ?? {})
       : undefined
   return { reasoning, providerOptions: merged }
 }
@@ -112,6 +123,8 @@ export function createToolLoopTransport({
     ),
     ...createSkillTools(() => offeredSkills)
   }
+  // Searches the provider runs itself, offered in place of `search_web` while nothing serves that.
+  const serverTools = anthropicWebSearchTools(providerID)
   // Read again for each message, so skills installed or switched off since apply to the next one.
   // Only skills the model may load: one the user runs by name stays out of the listing and tools.
   const modelSkills = () => skills.enabled().filter((skill) => skill.modelInvocable)
@@ -143,7 +156,7 @@ export function createToolLoopTransport({
   const agent = new ToolLoopAgent({
     model,
     instructions: designPrompt,
-    tools,
+    tools: { ...tools, ...serverTools },
     maxOutputTokens,
     prepareStep: (step) => stepCompaction.prepareStep(step),
     // Kept only to fingerprint each step's request for its trace.
@@ -158,12 +171,20 @@ export function createToolLoopTransport({
       preview.clear()
       // Keep the full catalog for validating history; offer only enabled tools to this request,
       // and in Plan mode only those that read, and the spec tools the plan is written with.
+      const offerable = (name: string) =>
+        planning
+          ? (enabledNames.has(name) || isPlanTool(name)) && offeredWhilePlanning(name, toolDefs)
+          : enabledNames.has(name)
+      // The provider's own search stands in for `search_web`, on the same switch, unless an Exa
+      // key or a Cloud plan already serves it.
+      const searchOnServer = ANTHROPIC_WEB_SEARCH in serverTools && !hasWebSearchProvider()
       const offered = Object.fromEntries(
-        Object.entries(tools).filter(([name]) =>
-          planning
-            ? (enabledNames.has(name) || isPlanTool(name)) && offeredWhilePlanning(name, toolDefs)
-            : enabledNames.has(name)
-        )
+        Object.entries({ ...tools, ...serverTools }).filter(([name]) => {
+          if (name === ANTHROPIC_WEB_SEARCH)
+            return searchOnServer && offerable(OPENPENCIL_WEB_SEARCH)
+          if (name === OPENPENCIL_WEB_SEARCH && searchOnServer) return false
+          return offerable(name)
+        })
       )
       recording?.offer(offered)
       return {
@@ -172,7 +193,13 @@ export function createToolLoopTransport({
         stopWhen: [stepCountIs(currentRun(store).maxSteps), () => yieldWhen()],
         tools: offered,
         maxOutputTokens,
-        ...callSettings(providerID, cacheProviderOptions, thinkingLevel(), minReasoningEffort)
+        ...callSettings(
+          providerID,
+          effectiveModelID,
+          cacheProviderOptions,
+          thinkingLevel(),
+          minReasoningEffort
+        )
       }
     },
     onFinish: () => {

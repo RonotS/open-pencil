@@ -7,7 +7,9 @@ import * as v from 'valibot'
 
 import type { AIProviderID } from '@open-pencil/core/constants'
 import { FigmaAPI } from '@open-pencil/core/figma-api'
+import { setWebSearchProvider } from '@open-pencil/core/tools'
 import { createDeferred } from '@open-pencil/std/async'
+import { isRecord } from '@open-pencil/std/records'
 import { expectDefined } from '@open-pencil/test-support/assert'
 import { fetchStub } from '@open-pencil/test-support/fetch'
 
@@ -196,6 +198,58 @@ test.each(['anthropic', 'anthropic-compatible'] as const)(
     expect(body.thinking).toMatchObject({ type: 'enabled' })
   }
 )
+
+const DROP_BLOCK = { prefix_mismatch_behavior: 'drop_block' }
+
+test('Claude drops thinking blocks whose conversation changed instead of refusing', async () => {
+  const chosen = await serializedRequest('anthropic', 'claude-sonnet-5-5', 'high')
+  expect(chosen.thinking).toEqual({
+    type: 'adaptive',
+    display: 'summarized',
+    block_binding: DROP_BLOCK
+  })
+  expect(chosen.output_config).toMatchObject({ effort: 'high' })
+  const always = await serializedRequest('anthropic', 'claude-opus-5-5', 'default')
+  expect(always.thinking).toEqual({ type: 'adaptive', block_binding: DROP_BLOCK })
+})
+
+test('Claude thinking that takes no other field is sent as before', async () => {
+  // Off on Claude Sonnet 5.5 is `between_tools`; Opus 4.8 runs without thinking by default.
+  const off = await serializedRequest('anthropic', 'claude-sonnet-5-5', 'off')
+  expect(off.thinking).toEqual({ type: 'between_tools' })
+  const unset = await serializedRequest('anthropic', 'claude-opus-4-8', 'default')
+  expect(unset.thinking).toBeUndefined()
+  const compatible = await serializedRequest('anthropic-compatible', 'claude-sonnet-5-5', 'high')
+  expect(compatible.thinking).toEqual({ type: 'adaptive', display: 'summarized' })
+})
+
+function toolNames(body: Record<string, unknown>): unknown[] {
+  return Array.isArray(body.tools)
+    ? body.tools.map((tool: unknown) => (isRecord(tool) ? tool.name : undefined))
+    : []
+}
+
+test('Claude searches the web on Anthropic’s side when nothing serves search_web', async () => {
+  const body = await serializedRequest('anthropic', 'claude-sonnet-5-5', 'default')
+  expect(body.tools).toEqual(
+    expect.arrayContaining([{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }])
+  )
+  expect(toolNames(body)).not.toContain('search_web')
+  const compatible = await serializedRequest('anthropic-compatible', 'claude-sonnet-5-5', 'default')
+  expect(toolNames(compatible)).toContain('search_web')
+  expect(toolNames(compatible)).not.toContain('web_search')
+})
+
+test('a saved search provider keeps search_web in place of Anthropic’s search', async () => {
+  setWebSearchProvider({ search: async () => ({ results: [] }) })
+  try {
+    const body = await serializedRequest('anthropic', 'claude-sonnet-5-5', 'default')
+    expect(toolNames(body)).toContain('search_web')
+    expect(toolNames(body)).not.toContain('web_search')
+  } finally {
+    setWebSearchProvider(null)
+  }
+})
 
 test('Z.AI caches automatically and gets no cache marker', async () => {
   const body = await serializedRequest('zai', 'glm-4.6', 'default')

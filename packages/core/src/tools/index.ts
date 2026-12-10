@@ -106,6 +106,7 @@ export {
   type VectorGenerator
 } from './generate'
 export {
+  hasWebSearchProvider,
   MAX_WEB_SEARCH_QUERY_LENGTH,
   MAX_WEB_SEARCH_RESULTS,
   setWebSearchProvider,
